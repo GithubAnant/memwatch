@@ -66,6 +66,10 @@ fn identity(path: &str, pid: i32) -> (String, String) {
             base.rsplit('/').next().unwrap_or(base).into(),
         );
     }
+    // Cursor ships its own Node executable. Keep each CLI process separately actionable.
+    if path.contains("/cursor-agent/versions/") && path.ends_with("/node") {
+        return (format!("pid:{pid}"), "Cursor Agent".into());
+    }
     let name = path.rsplit('/').next().unwrap_or(path);
     (
         format!("pid:{pid}"),
@@ -460,6 +464,11 @@ mod tests {
     }
     #[test]
     fn grouping() {
+        assert_eq!(
+            identity("/home/.local/share/cursor-agent/versions/1/node", 22),
+            ("pid:22".into(), "Cursor Agent".into())
+        );
+        assert_eq!(identity("/opt/homebrew/bin/node", 23).1, "node");
         assert_eq!(
             identity("/A/Foo.app/Contents/Helper.app/bin", 2).0,
             "/A/Foo.app"

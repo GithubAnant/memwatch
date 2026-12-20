@@ -173,7 +173,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         model.warning = "Sustained memory pressure" + detail
         statusItem?.button?.contentTintColor = .systemOrange
         statusItem?.button?.toolTip = model.warning
-        if !menuBarMode && !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
       }
     } else {
       pressureSince = nil
@@ -266,13 +265,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
       }
       window.orderOut(nil)
       mount(in: popover.contentViewController!.view)
-      NSApp.setActivationPolicy(.accessory)
     } else {
       popover.performClose(nil)
       if let s = statusItem { NSStatusBar.system.removeStatusItem(s) }
       statusItem = nil
       mount(in: window.contentView!, below: strip)
-      NSApp.setActivationPolicy(.regular)
       window.makeKeyAndOrderFront(nil)
       NSApp.activate(ignoringOtherApps: true)
     }
@@ -488,7 +485,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
       w.title = "Memwatch Settings"
       w.isReleasedWhenClosed = false
       let menuBar = NSButton(
-        checkboxWithTitle: "Run in the menu bar instead of the Dock", target: self,
+        checkboxWithTitle: "Show dashboard in the menu bar", target: self,
         action: #selector(setMenuBar(_:)))
       menuBar.state = menuBarMode ? .on : .off
       menuBarBox = menuBar
@@ -559,12 +556,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
   var icons = [String: String]()
   var pageReady = false
   var sent = Set<String>()
+  private func iconPath(_ a: GroupRow) -> String? {
+    if a.bundle { return a.id }
+    switch a.name.lowercased() {
+    case "cursor", "cursor agent", "cursor-agent", "cursor-cli", "cursor-tunnel":
+      return "/Applications/Cursor.app"
+    case "claude", "claude-code": return "/Applications/Claude.app"
+    case "code", "code-server": return "/Applications/Visual Studio Code.app"
+    case "opencode": return "/Applications/OpenCode.app"
+    case "zsh", "bash", "fish", "sh": return "/System/Applications/Utilities/Terminal.app"
+    case "python", "python3", "python3.12", "python3.13", "python3.14":
+      return NSWorkspace.shared.urlForApplication(withBundleIdentifier: "org.python.python")?.path
+    default: return nil
+    }
+  }
   func present(_ s: Sample) {
     var updates = [String: String]()
-    for a in s.apps where a.bundle {
-      model.size(a.id)
-      if icons[a.id] == nil {
-        let icon = NSWorkspace.shared.icon(forFile: a.id)
+    for a in s.apps {
+      if a.bundle { model.size(a.id) }
+      guard let path = iconPath(a) else { continue }
+      if icons[path] == nil {
+        guard FileManager.default.fileExists(atPath: path) else { continue }
+        let icon = NSWorkspace.shared.icon(forFile: path)
         let rep = NSBitmapImageRep(
           bitmapDataPlanes: nil, pixelsWide: 36, pixelsHigh: 36, bitsPerSample: 8,
           samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
@@ -573,9 +586,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
         icon.draw(in: NSRect(x: 0, y: 0, width: 36, height: 36))
         NSGraphicsContext.restoreGraphicsState()
-        icons[a.id] = rep.representation(using: .png, properties: [:])?.base64EncodedString()
+        icons[path] = rep.representation(using: .png, properties: [:])?.base64EncodedString()
       }
-      if sent.insert(a.id).inserted { updates[a.id] = icons[a.id] }
+      if sent.insert(a.id).inserted { updates[a.id] = icons[path] }
     }
     guard let bytes = try? JSONEncoder().encode(s) else { return }
     let starts = Dictionary(
@@ -646,7 +659,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     a.runModal()
   }
 
-  // Dock mode quits with its window; menu bar mode lives in the status item.
+  // Window mode quits with its window; menu bar mode lives in the status item.
   func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool {
     !menuBarMode
   }
@@ -735,6 +748,5 @@ if CommandLine.arguments.contains("--benchmark") {
 } else {
   let app = NSApplication.shared
   app.delegate = delegate
-  app.setActivationPolicy(.regular)
   app.run()
 }

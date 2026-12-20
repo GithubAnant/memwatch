@@ -5,9 +5,9 @@
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400..600&family=Geist+Mono:wght@400..600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
 :root{--bg:#fff;--bg2:#fafafa;--fg:#171717;--fg2:#666;--border:#eaeaea;--strong:#d4d4d4;
-  --seg1:#2a78d6;--seg2:#a1a1a1;--seg3:#eb6834;--seg4:#d4d4d4;--warn:#f5a623;--err:#e5484d;--ok:#45a557;--sk:#ededed}
+  --seg1:#893aff;--seg2:#1670ff;--seg3:#00ae62;--seg4:#00adcd;--free:#a4a6b0;--warn:#f5a623;--err:#e5484d;--ok:#45a557;--sk:#ededed}
 @media (prefers-color-scheme:dark){:root{--bg:#0a0a0a;--bg2:#111;--fg:#ededed;--fg2:#a1a1a1;--border:#242424;--strong:#3a3a3a;
-  --seg1:#3987e5;--seg2:#5c5c5c;--seg3:#d95926;--seg4:#333;--sk:#1f1f1f}}
+  --seg1:#ac63ff;--seg2:#348cff;--seg3:#32ed89;--seg4:#22d8f5;--free:#777983;--sk:#1f1f1f}}
 *{box-sizing:border-box;margin:0}
 /* thin floating scrollbar: no track, thumb inset by a bg-colored border */
 ::-webkit-scrollbar{width:12px;height:12px;background:transparent}
@@ -45,7 +45,7 @@ h1{font-size:14px;font-weight:600}
 .kpi .s{color:var(--fg2);font-size:13px;font-variant-numeric:tabular-nums}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
 /* two accents for what matters (app blue, compressed orange; validated light+dark), neutrals for the rest */
-.bar{display:flex;gap:2px;height:6px;border-radius:3px;overflow:hidden;background:var(--bg2)}
+.bar{display:flex;gap:2px;height:12px;border-radius:4px;overflow:hidden;background:var(--bg2)}
 .bar span{min-width:0}
 .legend{display:flex;flex-wrap:wrap;gap:4px 20px;margin:10px 0 40px;font-size:13px;color:var(--fg2);font-variant-numeric:tabular-nums}
 .legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}
@@ -57,7 +57,7 @@ h1{font-size:14px;font-weight:600}
 .switch input{position:absolute;opacity:0;width:1px;height:1px}
 .track{position:relative;width:30px;height:18px;border-radius:9px;background:var(--strong);transition:background .15s}
 .track::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform .15s}
-.switch input:checked+.track{background:var(--seg1)}
+.switch input:checked+.track{background:#3987e5}
 .switch input:checked+.track::after{transform:translateX(12px)}
 .switch input:focus-visible+.track{outline:2px solid var(--fg2);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){.track,.track::after{transition:none}}
@@ -79,8 +79,8 @@ tr.proc td{color:var(--fg2);font-size:13px;border-bottom-color:transparent}
 tr.proc td:first-child{padding-left:54px}
 .dim{color:var(--fg2)}
 .pid{font-family:'Geist Mono',monospace;font-size:12px}
-.share{display:inline-block;width:80px;height:4px;background:var(--bg2);border-radius:2px;vertical-align:middle;margin-left:8px}
-.share b{display:block;height:100%;background:var(--fg);border-radius:2px}
+.share{display:inline-block;width:80px;height:8px;background:var(--bg2);border-radius:2px;vertical-align:middle;margin-left:8px}
+.share b{display:block;height:100%;background:var(--seg2);border-radius:2px}
 .chev{display:inline-flex;width:16px;margin-left:-4px;color:var(--fg2);vertical-align:-1px}
 .chev svg{transition:transform .12s ease-out}
 tr.app[aria-expanded=true] .chev svg{transform:rotate(90deg)}
@@ -192,11 +192,16 @@ if(native){
   box.onchange=()=>native.postMessage({action:'menubar',on:box.checked});
 }
 const CHEV='<svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const icon=a=>a.icon?`<img class="ico" src="data:image/png;base64,${a.icon}" alt="">`:`<span class="ico ph" aria-hidden="true">${esc(([...a.app][0]||'?').toUpperCase())}</span>`;
+const icon=a=>{
+  if(!a.id.endsWith('.app') && /^(node|nodejs|npm|npx|pnpm|yarn)$/i.test(a.name))return '<img class="ico" src="data:image/svg+xml;base64,__NODE__" alt="">';
+  if(a.icon)return '<img class="ico" src="data:image/png;base64,'+a.icon+'" alt="">';
+  const glyph=a.procs.some(p=>p.start)?'M5 6l4 4-4 4m6 0h4':'M6 6h8v8H6zM8 3v3m4-3v3M8 14v3m4-3v3M3 8h3m-3 4h3m8-4h3m-3 4h3';
+  return '<svg class="ico ph" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="'+glyph+'"/></svg>';
+};
 const sk=(w,h=12)=>`<span class="sk" style="width:${w}px;height:${h}px"></span>`;
 $('kpis').innerHTML=[72,64,80,60].map(w=>`<div class="kpi"><div class="l">${sk(w)}</div><div class="v">${sk(w+56,22)}</div><div class="s">${sk(w-8)}</div></div>`).join('');
 $('legend').innerHTML=[64,72,96,92,64].map(w=>`<span>${sk(w)}</span>`).join('');
-$('rows').innerHTML=[128,104,88,136,64,112,96,72,120,80].map((w,i)=>`<tr style="opacity:${1-i*.08}"><td><span class="chev"></span><span class="sk ico"></span>${sk(w)}</td><td class="n">${sk(20)}</td><td class="n">${sk(56)}</td><td class="n">${sk(52)}</td><td class="n">${sk(36)}<span class="share">${sk(80,4)}</span></td><td class="n">${sk(48)}</td><td></td></tr>`).join('');
+$('rows').innerHTML=[128,104,88,136,64,112,96,72,120,80].map((w,i)=>`<tr style="opacity:${1-i*.08}"><td><span class="chev"></span><span class="sk ico"></span>${sk(w)}</td><td class="n">${sk(20)}</td><td class="n">${sk(56)}</td><td class="n">${sk(52)}</td><td class="n">${sk(36)}<span class="share">${sk(80,8)}</span></td><td class="n">${sk(48)}</td><td></td></tr>`).join('');
 let limit=48, matches=0;
 function extend(){
  if(view==='ram' && matches>limit && document.documentElement.scrollHeight-innerHeight-scrollY<600){
@@ -216,10 +221,10 @@ function render(){
     ['Compressed',fmt(s.compressed),'in RAM'],
     ['Pressure',`<span class="dot" style="background:${pc}"></span>${pl}`,p+'% available'],
   ].map(([l,v,x])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${x}</div></div>`).join('');
-  const seg=[['App',s.app,'--seg1'],['Wired',s.wired,'--seg2'],['Compressed',s.compressed,'--seg3'],['Cached files',s.cached,'--seg4']];
+  const seg=[['App',s.app,'--seg1'],['Wired',s.wired,'--seg2'],['Compressed',s.compressed,'--seg3'],['Cached files',s.cached,'--seg4'],['Free',s.free,'--free']];
   $('bar').innerHTML=seg.map(([l,v,c])=>`<span title="${l} ${fmt(v)}" style="width:${v/s.total*100}%;background:var(${c})"></span>`).join('');
   $('bar').setAttribute('aria-label',seg.map(([l,v])=>l+' '+fmt(v)).join(', '));
-  $('legend').innerHTML=seg.map(([l,v,c])=>`<span><i style="background:var(${c})"></i>${l} ${fmt(v)}</span>`).join('')+`<span>Free ${fmt(s.free)}</span>`;
+  $('legend').innerHTML=seg.map(([l,v,c])=>`<span><i style="background:var(${c})"></i>${l} ${fmt(v)}</span>`).join('');
   const q=$('q').value.toLowerCase();
   const rows=data.apps.filter(a=>!q||a.app.toLowerCase().includes(q)||a.procs.some(x=>x.name.toLowerCase().includes(q)))
     .map(a=>({...a,n:a.procs.length}))
@@ -317,7 +322,7 @@ const FILE='<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><
 let dpath='', dtimer, dseq=0, dd=null;
 async function loadDisk(p,rescan){
   clearTimeout(dtimer); const seq=++dseq;
-  if(p!==dpath){ dpath=p; dd=null; $('drows').innerHTML=[140,110,90,150,70,120].map((w,i)=>`<tr style="opacity:${1-i*.12}"><td><span class="gl"></span>${sk(w)}</td><td class="n">${sk(52)}</td><td class="n">${sk(36)}<span class="share">${sk(80,4)}</span></td><td></td></tr>`).join('') }
+  if(p!==dpath){ dpath=p; dd=null; $('drows').innerHTML=[140,110,90,150,70,120].map((w,i)=>`<tr style="opacity:${1-i*.12}"><td><span class="gl"></span>${sk(w)}</td><td class="n">${sk(52)}</td><td class="n">${sk(36)}<span class="share">${sk(80,8)}</span></td><td></td></tr>`).join('') }
   native.postMessage({action:'disk',seq,path:p,force:!!rescan});
 }
 window.receiveDisk=(seq,j)=>{
@@ -332,10 +337,10 @@ function renderDisk(){
   $('dkpis').innerHTML=[['Disk used',fmt(d.used),'of '+fmt(d.total)],['Free',fmt(d.free),(d.free/d.total*100).toFixed(0)+'% of the disk'],
     ['This folder',(d.left?'≥ ':'')+fmt(sum),`${d.count} item${d.count==1?'':'s'}`]]
     .map(([l,v,x])=>`<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${x}</div></div>`).join('');
-  const seg=[['This folder',sum,'--seg1'],['Everything else',rest,'--seg2']];
+  const seg=[['This folder',sum,'--seg1'],['Everything else',rest,'--seg2'],['Free',d.free,'--free']];
   $('dbar').innerHTML=seg.map(([l,v,c])=>`<span title="${l} ${fmt(v)}" style="width:${v/d.total*100}%;background:var(${c})"></span>`).join('');
-  $('dbar').setAttribute('aria-label',seg.map(([l,v])=>l+' '+fmt(v)).join(', ')+', free '+fmt(d.free));
-  $('dlegend').innerHTML=seg.map(([l,v,c])=>`<span><i style="background:var(${c})"></i>${l} ${fmt(v)}</span>`).join('')+`<span>Free ${fmt(d.free)}</span>`;
+  $('dbar').setAttribute('aria-label',seg.map(([l,v])=>l+' '+fmt(v)).join(', '));
+  $('dlegend').innerHTML=seg.map(([l,v,c])=>`<span><i style="background:var(${c})"></i>${l} ${fmt(v)}</span>`).join('');
   // breadcrumb from the nearest root (home, whole disk, or /)
   const root=d.path.startsWith(d.home)?[d.home,'Home']:d.path.startsWith(d.data)?[d.data,'Whole disk']:['/','/'];
   const parts=d.path.slice(root[0].length).split('/').filter(Boolean);
