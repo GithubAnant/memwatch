@@ -1,13 +1,15 @@
 import Cocoa
+import Combine
 import ServiceManagement
-import SwiftUI
+import WebKit
 
 let defaults = UserDefaults.standard
 enum Key {
   static let menuBar = "menuBarMode", showUsage = "showUsageInMenuBar", refresh = "refreshSeconds"
 }
-struct Proc: Decodable, Identifiable {
-  let pid: Int32, start: UInt64, name: String, bytes: Int64, estimated: Bool, fallback: Bool,
+struct Proc: Codable, Identifiable {
+  let pid: Int32, start: UInt64, name: String, bytes: Int64, cmprs: Int64?, estimated: Bool,
+    fallback: Bool,
     missing: Bool
   var id: Int32 { pid }
   var safe: Bool {
@@ -16,17 +18,17 @@ struct Proc: Decodable, Identifiable {
   }
   var display: String { missing ? "—" : (estimated ? "≈" : "") + fmt(bytes) }
 }
-struct GroupRow: Decodable, Identifiable {
+struct GroupRow: Codable, Identifiable {
   let id: String, name: String, bytes: Int64, procs: [Proc], growth: Int64?, rising: Bool,
     trend: [[Int64]]
   var bundle: Bool { id.hasSuffix(".app") }
 }
-struct Sample: Decodable {
-  let total, used, wired, compressed, cached, swap: Int64
+struct Sample: Codable {
+  let total, used, wired, compressed, cached, swap, swap_total: Int64
   let available: Int?
   let apps: [GroupRow], history: [[Int64]], history_error: Bool, skipped: Int
 }
-struct Batch: Decodable { let rows, large: [Entry] }
+struct Batch: Codable { let rows, large: [Entry] }
 struct Entry: Codable, Identifiable {
   let path: String, dir: Bool, bytes: Int64, partial: Bool
   var id: String { path }
@@ -126,559 +128,27 @@ final class Model: ObservableObject {
     }
   }
 }
-let palette: [Color] = [
-  Color(red: 0.22, green: 0.58, blue: 1), Color(red: 0.55, green: 0.44, blue: 0.97),
-  Color(red: 1, green: 0.58, blue: 0.18), Color(red: 0.08, green: 0.73, blue: 0.54), .pink,
-  .secondary,
-]
-struct Pixels: View {
-  let parts: [Int64]
-  let total: Int64
-  var shades: [Color] = palette
-  var body: some View {
-    Canvas { ctx, size in
-      guard total > 0 else { return }
-      let step: CGFloat = 2
-      let matrix = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
-      var left: CGFloat = 0
-      for (i, n) in parts.enumerated() {
-        let width = size.width * CGFloat(max(0, n)) / CGFloat(total)
-        var path = Path()
-        for x in 0..<Int(width / step) {
-          let density = 15 - Double(x) * 8 / max(1, Double(width / step))
-          for y in 0..<Int(size.height / step) where Double(matrix[y % 4 * 4 + x % 4]) < density {
-            path.addRect(
-              CGRect(x: left + CGFloat(x) * step, y: CGFloat(y) * step, width: step, height: step))
-          }
-        }
-        ctx.fill(path, with: .color(shades[i % shades.count]))
-        left += width
-      }
-    }.background(Color.primary.opacity(0.055)).clipShape(RoundedRectangle(cornerRadius: 2))
+// Explicit drag region over the blank top bar. Needed because the webview sits under the transparent titlebar
+// and swallows its clicks. Only this strip drags; the page header under it holds no controls, and the traffic
+// lights live in the titlebar layer above it, so they keep working.
+final class DragStrip: NSView {
+  weak var web: WKWebView?
+  override func mouseDown(with e: NSEvent) {
+    guard e.clickCount == 2 else { return window?.performDrag(with: e) ?? () }
+    // honor System Settings > Desktop & Dock > "Double-click a window's title bar to"
+    switch defaults.string(forKey: "AppleActionOnDoubleClick") {
+    case "Minimize": window?.performMiniaturize(nil)
+    case "None": break
+    default: window?.performZoom(nil)
+    }
   }
+  override func scrollWheel(with e: NSEvent) { web?.scrollWheel(with: e) }  // scrolling over the bar still scrolls
 }
-struct Graph: View {
-  let points: [[Int64]]
-  let color: Color
-  var body: some View {
-    Canvas { ctx, size in
-      guard let start = points.first, let end = points.last else { return }
-      let values = points.map { $0[1] }
-      let lo = values.min() ?? 0
-      let hi = values.max() ?? 0
-      let span = CGFloat(max(hi - lo, 8 << 20))
-      let period = CGFloat(max(60, end[0] - start[0]))
-      var prev: CGPoint?
-      var line = Path()
-      var dots = Path()
-      for (i, p) in points.enumerated() {
-        let pt = CGPoint(
-          x: size.width * CGFloat(p[0] - start[0]) / period,
-          y: size.height * (0.86 - 0.74 * CGFloat(p[1] - lo) / span))
-        if let a = prev, p[0] - points[i - 1][0] <= 125 {
-          line.addLine(to: pt)
-          for x in stride(from: ceil(a.x / 3) * 3, to: pt.x, by: 3) {
-            let y = a.y + (pt.y - a.y) * (x - a.x) / max(0.1, pt.x - a.x)
-            for j in Int(ceil(y / 3))..<Int(ceil(size.height / 3)) where (Int(x / 3) + j) % 2 == 0 {
-              dots.addRect(CGRect(x: x, y: CGFloat(j) * 3, width: 1.8, height: 1.8))
-            }
-          }
-        } else {
-          line.move(to: pt)
-          ctx.fill(
-            Path(
-              ellipseIn: CGRect(
-                x: min(max(0, pt.x - 1.5), max(0, size.width - 3)), y: pt.y - 1.5, width: 3,
-                height: 3)), with: .color(color))
-        }
-        prev = pt
-      }
-      ctx.fill(dots, with: .color(color.opacity(0.54)))
-      ctx.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
-    }.clipped()
-  }
-}
-struct Dashboard: View {
-  @ObservedObject var m: Model
-  @Environment(\.colorScheme) var scheme
-  @State private var query = ""
-  @State private var expanded = Set<String>()
-  @State private var sort = "RAM"
-  @State private var victim: GroupRow?
-  @State private var selected: String?
-  @State private var large = false
-  @State private var hovered: String?
-  var surface: Color { scheme == .dark ? Color(white: 0.065) : Color(white: 0.995) }
-  var body: some View {
-    VStack(spacing: 0) {
-      HStack(spacing: 16) {
-        ForEach(["Memory", "History", "Disk"], id: \.self) { name in
-          Button {
-            m.tab = name
-          } label: {
-            Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(
-              m.tab == name ? Color.primary : .secondary
-            ).padding(.vertical, 9)
-              .overlay(alignment: .bottom) {
-                if m.tab == name { Capsule().fill(palette[0]).frame(height: 2) }
-              }
-          }.buttonStyle(.plain)
-        }
-        Spacer(minLength: 4)
-        HStack(spacing: 5) {
-          Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-          TextField(m.disk ? "Filter files" : "Filter apps", text: $query).textFieldStyle(.plain)
-          if !query.isEmpty {
-            Button {
-              query = ""
-            } label: {
-              Image(systemName: "xmark.circle.fill")
-            }.buttonStyle(.plain)
-          }
-        }.padding(.horizontal, 8).frame(width: 154, height: 26).background(
-          Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7))
-        Button {
-          delegate.reload()
-        } label: {
-          Image(systemName: "arrow.clockwise")
-        }.buttonStyle(.plain).help("Refresh")
-        Button {
-          delegate.openSettings()
-        } label: {
-          Image(systemName: "gearshape")
-        }.buttonStyle(.plain).help("Settings")
-      }.padding(.horizontal, 20).padding(.vertical, 9)
-      Divider()
-      if let warning = m.warning {
-        HStack {
-          Image(systemName: "exclamationmark.triangle.fill")
-          Text(warning)
-          Spacer()
-        }.font(.callout).foregroundColor(.orange).padding(10).background(Color.orange.opacity(0.09))
-      }
-      if m.disk {
-        diskView
-      } else if let s = m.sample {
-        if m.tab == "History" { history(s) } else { memory(s) }
-      } else {
-        Spacer()
-        if m.failed { Text("Sample failed. Retrying…") } else { ProgressView() }
-        Spacer()
-      }
-    }.background(surface)
-      .onChange(of: m.tab) { tab in
-        query = ""
-        large = false
-        if tab == "Disk" {
-          m.scan(m.folder)
-        } else {
-          m.stop()
-          delegate.refresh()
-        }
-      }
-      .alert(
-        "Quit \(victim?.name ?? "")?",
-        isPresented: Binding(get: { victim != nil }, set: { if !$0 { victim = nil } }),
-        presenting: victim
-      ) { g in
-        Button("Quit") { delegate.quit(g, false) }
-        Button("Force Quit", role: .destructive) { delegate.quit(g, true) }
-        Button("Cancel", role: .cancel) {}
-      } message: { g in
-        Text(
-          "\(g.bundle ? g.id : "PID \(g.procs[0].pid)")\n\(g.procs.count) process(es). Force Quit can discard unsaved work."
-        )
-      }
-  }
-  func filtered(_ s: Sample) -> [GroupRow] {
-    let rows = s.apps.filter { a in
-      query.isEmpty || a.name.localizedCaseInsensitiveContains(query)
-        || a.procs.contains {
-          $0.name.localizedCaseInsensitiveContains(query) || String($0.pid).contains(query)
-        }
-    }
-    switch sort {
-    case "Name":
-      return rows.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    case "Growth": return rows.sorted { ($0.growth ?? .min) > ($1.growth ?? .min) }
-    case "Disk": return rows.sorted { (m.sizes[$0.id] ?? -1) > (m.sizes[$1.id] ?? -1) }
-    default: return rows
-    }
-  }
-  func metric(_ title: String, _ value: String, _ detail: String, _ color: Color = .primary)
-    -> some View
-  {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(title).foregroundStyle(.secondary).font(.system(size: 12))
-      Text(value).font(.system(size: 21, weight: .semibold, design: .rounded)).monospacedDigit()
-        .foregroundColor(color).lineLimit(1).minimumScaleFactor(0.65)
-      Text(detail).foregroundStyle(.secondary).font(.caption).lineLimit(1)
-    }.frame(maxWidth: .infinity, alignment: .leading)
-  }
-  func legend(_ labels: [String], _ parts: [Int64]) -> some View {
-    HStack(spacing: 13) {
-      ForEach(labels.indices, id: \.self) { i in
-        HStack(spacing: 4) {
-          RoundedRectangle(cornerRadius: 1).fill(palette[i]).frame(width: 7, height: 7)
-          Text(labels[i] + " " + fmt(parts[i])).lineLimit(1).minimumScaleFactor(0.75)
-        }
-      }
-      Spacer(minLength: 0)
-    }.font(.caption).foregroundStyle(.secondary)
-  }
-  func heading(_ name: String, _ field: String, _ width: CGFloat) -> some View {
-    Button {
-      sort = field
-      if field == "Disk" { for a in m.sample?.apps ?? [] where a.bundle { m.size(a.id) } }
-    } label: {
-      HStack(spacing: 3) {
-        Text(name)
-        if sort == field {
-          Image(systemName: field == "Name" ? "arrow.up" : "arrow.down").font(
-            .system(size: 9, weight: .bold))
-        }
-      }.frame(width: width, alignment: .trailing)
-    }.buttonStyle(.plain)
-  }
-  @ViewBuilder func memory(_ s: Sample) -> some View {
-    let parts = [s.used - s.compressed - s.wired, s.wired, s.compressed, s.cached]
-    let p = s.available ?? 100
-    VStack(spacing: 11) {
-      HStack(spacing: 10) {
-        metric("Memory used", fmt(s.used), "of " + fmt(s.total))
-        metric("Swap used", fmt(s.swap), "On disk")
-        metric("Compressed", fmt(s.compressed), "In memory")
-        metric(
-          "Pressure", s.available == nil ? "—" : p < 15 ? "High" : p < 35 ? "Elevated" : "Normal",
-          s.available.map { "\($0)% available" } ?? "Unavailable",
-          p < 15 ? .red : p < 35 ? .orange : palette[3])
-      }
-      Pixels(parts: parts, total: s.total).frame(height: 14)
-      legend(["App", "Wired", "Compressed", "Cached"], parts)
-    }.padding(20)
-    if let a = s.apps.first(where: { $0.rising }) {
-      Button {
-        selected = a.id
-        m.tab = "History"
-      } label: {
-        Label("\(a.name) grew \(fmt(a.growth ?? 0)) in ~10 min  ›", systemImage: "arrow.up.right")
-      }.buttonStyle(.plain).foregroundStyle(.orange).padding(.bottom, 10)
-    }
-    HStack(spacing: 8) {
-      Button {
-        sort = "Name"
-      } label: {
-        Text(sort == "Name" ? "App ↑" : "App")
-      }.buttonStyle(.plain)
-      Spacer()
-      heading("On disk", "Disk", 74)
-      heading("10 min", "Growth", 76)
-      heading("RAM", "RAM", 80)
-      Color.clear.frame(width: 68, height: 1)
-    }.font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).padding(.horizontal, 20)
-      .frame(height: 30).background(Color.primary.opacity(0.04))
-    let rows = filtered(s)
-    ScrollView {
-      LazyVStack(spacing: 0) {
-        ForEach(rows) { a in
-          row(a, s.apps.first?.bytes ?? 1)
-          if expanded.contains(a.id) {
-            ForEach(a.procs) { p in
-              HStack {
-                Text(p.name).lineLimit(1)
-                Text(String(p.pid)).foregroundStyle(.secondary)
-                Spacer()
-                Text(p.display)
-                quitButton(
-                  GroupRow(
-                    id: "pid:\(p.pid)", name: p.name, bytes: p.bytes, procs: [p], growth: nil,
-                    rising: false, trend: []))
-              }.padding(.leading, 54).padding(.trailing, 20).frame(height: 29).font(.caption)
-                .background(Color.primary.opacity(0.035))
-            }
-          }
-        }
-        if rows.isEmpty { Text("No matching processes").foregroundStyle(.secondary).padding(30) }
-      }
-    }
-    Divider()
-    HStack {
-      Circle().fill(m.failed ? Color.orange : palette[3]).frame(width: 6, height: 6)
-      Text(
-        m.failed
-          ? "Refresh failed"
-          : s.history_error ? "History unavailable" : "\(s.apps.flatMap{$0.procs}.count) processes")
-      Spacer()
-      Text(
-        s.skipped == 0
-          ? "All readings available"
-          : m.filling ? "Reading system processes…" : "\(s.skipped) unavailable"
-      ).help(
-        "Restricted readings refresh every 15 seconds while Memory is open. ≈ means resident size.")
-    }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20).frame(height: 30)
-  }
-  func quitButton(_ a: GroupRow) -> some View {
-    let enabled = a.procs.contains { $0.safe }
-    return Button {
-      victim = a
-    } label: {
-      Image(systemName: "xmark.circle").font(.system(size: 13)).foregroundStyle(.secondary).frame(
-        width: 18, height: 22)
-    }.buttonStyle(.plain).help("Quit \(a.name)").accessibilityLabel("Quit \(a.name)").opacity(
-      enabled ? 1 : 0
-    ).disabled(!enabled)
-  }
-  func row(_ a: GroupRow, _ maximum: Int64) -> some View {
-    HStack(spacing: 8) {
-      Button {
-        if !expanded.insert(a.id).inserted { expanded.remove(a.id) }
-      } label: {
-        HStack(spacing: 7) {
-          Image(systemName: expanded.contains(a.id) ? "chevron.down" : "chevron.right").font(
-            .system(size: 9, weight: .semibold)
-          ).foregroundStyle(.secondary).frame(width: 9)
-          if a.bundle {
-            AppIcon(path: a.id, pid: a.procs[0].pid)
-          } else {
-            ProcessIcon(proc: a.procs[0])
-          }
-          Text(a.name).lineLimit(1).truncationMode(.middle).font(.system(size: 13, weight: .medium))
-          Text(a.bundle ? "\(a.procs.count)" : String(a.procs[0].pid)).font(.caption)
-            .foregroundStyle(.tertiary)
-          Spacer(minLength: 0)
-        }.contentShape(Rectangle())
-      }.buttonStyle(.plain).help(a.id)
-      Text(m.sizes[a.id].flatMap { $0 >= 0 ? fmt($0) : nil } ?? "—").foregroundStyle(.secondary)
-        .frame(width: 74, alignment: .trailing)
-      Text(a.growth.map { ($0 > 0 ? "+" : "") + fmt($0) } ?? "—").foregroundColor(
-        a.rising ? .orange : .secondary
-      ).frame(width: 76, alignment: .trailing)
-      Text(a.procs.count == 1 ? a.procs[0].display : fmt(a.bytes)).frame(
-        width: 80, alignment: .trailing)
-      HStack(spacing: 8) {
-        Pixels(parts: [a.bytes], total: maximum).frame(width: 42, height: 8)
-        quitButton(a)
-      }
-    }.monospacedDigit().font(.system(size: 12)).lineLimit(1).padding(.horizontal, 20).frame(
-      height: 38
-    )
-    .background(Color.primary.opacity(hovered == a.id ? 0.055 : 0)).overlay(alignment: .bottom) {
-      Divider().opacity(0.45).padding(.horizontal, 20)
-    }
-    .onHover { if $0 { hovered = a.id } else if hovered == a.id { hovered = nil } }
-    .onAppear { if a.bundle { m.size(a.id) } }
-  }
-  @ViewBuilder func history(_ s: Sample) -> some View {
-    let apps = s.apps.filter {
-      $0.bundle && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query))
-    }.sorted { ($0.growth ?? .min) > ($1.growth ?? .min) }
-    let picked = s.apps.first { $0.id == selected }
-    let points = picked?.trend ?? s.history
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Text(picked?.name ?? "All memory").font(.headline)
-        if picked != nil { Button("Reset") { selected = nil }.controlSize(.small) }
-        Spacer()
-        Text(fmt(picked?.bytes ?? s.used)).font(
-          .system(size: 22, weight: .semibold, design: .rounded)
-        ).monospacedDigit()
-      }
-      if points.count > 1 {
-        Graph(points: points, color: palette[0]).frame(height: 98).background(
-          Color.primary.opacity(0.025))
-        HStack {
-          Text(Date(timeIntervalSince1970: Double(points[0][0])), style: .time)
-          Spacer()
-          Text("Peak " + fmt(points.map { $0[1] }.max() ?? 0))
-          Spacer()
-          Text(Date(timeIntervalSince1970: Double(points.last![0])), style: .time)
-        }.font(.caption).foregroundStyle(.secondary)
-      } else {
-        Text("Recording once a minute. The graph starts with two samples.").foregroundStyle(
-          .secondary
-        ).frame(maxWidth: .infinity, minHeight: 76).background(
-          Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
-      }
-    }.padding(20)
-    HStack {
-      Text("App")
-      Spacer()
-      Text("Last hour")
-      Text("10 min").frame(width: 90, alignment: .trailing)
-      Text("Now").frame(width: 84, alignment: .trailing)
-    }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 20).frame(height: 30)
-      .background(Color.primary.opacity(0.04))
-    ScrollView {
-      LazyVStack(spacing: 0) {
-        ForEach(apps) { a in
-          Button {
-            selected = a.id
-          } label: {
-            HStack {
-              AppIcon(path: a.id, pid: a.procs[0].pid)
-              Text(a.name).lineLimit(1)
-              Spacer()
-              if a.rising {
-                Image(systemName: "arrow.up.right").foregroundStyle(.orange).help(
-                  "Sustained growth, possible leak")
-              }
-              Graph(points: a.trend, color: a.rising ? .orange : palette[0]).frame(
-                width: 100, height: 24)
-              Text(a.growth.map { ($0 > 0 ? "+" : "") + fmt($0) } ?? "—").frame(
-                width: 90, alignment: .trailing
-              ).foregroundStyle(.secondary)
-              Text(fmt(a.bytes)).frame(width: 84, alignment: .trailing)
-            }.padding(.horizontal, 20).frame(height: 39).background(
-              Color.accentColor.opacity(a.id == selected ? 0.1 : 0)
-            ).contentShape(Rectangle())
-          }.buttonStyle(.plain)
-        }
-      }
-    }
-  }
-  @ViewBuilder var diskView: some View {
-    let sum = m.entries.reduce(Int64(0)) { $0 + $1.bytes }
-    let top = Array(m.entries.prefix(5))
-    let parts = top.map { $0.bytes } + [sum - top.reduce(0) { $0 + $1.bytes }]
-    let list = (large ? m.large : m.entries).filter {
-      query.isEmpty || $0.path.localizedCaseInsensitiveContains(query)
-    }
-    VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        Button {
-          m.scan(m.folder.deletingLastPathComponent())
-        } label: {
-          Image(systemName: "chevron.up")
-        }.help("Parent folder")
-        Menu {
-          Button("Home") { m.scan(home) }
-          Button("Applications") { m.scan(URL(fileURLWithPath: "/Applications")) }
-          Button("Whole disk") { m.scan(URL(fileURLWithPath: "/System/Volumes/Data")) }
-          Button("Choose folder…") {
-            let panel = NSOpenPanel()
-            panel.canChooseDirectories = true
-            panel.canChooseFiles = false
-            if panel.runModal() == .OK, let u = panel.url { m.scan(u) }
-          }
-        } label: {
-          Text(m.folder.path).lineLimit(1).truncationMode(.middle)
-        }.frame(maxWidth: 330)
-        Spacer()
-        if m.scanning { ProgressView().controlSize(.small) }
-        Text((m.scanning || m.incomplete ? "≥ " : "") + fmt(sum)).font(
-          .system(size: 21, weight: .semibold, design: .rounded)
-        ).monospacedDigit()
-      }
-      Pixels(parts: parts, total: sum).frame(height: 20)
-      HStack {
-        ForEach(top.indices, id: \.self) { i in
-          HStack(spacing: 4) {
-            Circle().fill(palette[i]).frame(width: 7, height: 7)
-            Text(top[i].url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-          }
-        }.font(.caption).foregroundStyle(.secondary)
-      }
-      HStack {
-        Picker("", selection: $large) {
-          Text("Contents").tag(false)
-          Text("Large files").tag(true)
-        }.labelsHidden().pickerStyle(.segmented).frame(width: 190)
-        Spacer()
-        Text(large ? "Top 100 · 10 MB and up" : "\(m.entries.count) items").font(.caption)
-          .foregroundStyle(.secondary)
-      }
-      Text(m.capacity).font(.caption).foregroundStyle(.secondary)
-      if m.incomplete {
-        Text("Some items couldn’t be read. Totals are partial.").foregroundStyle(.orange)
-      }
-    }.padding(20)
-    Divider()
-    ScrollView {
-      LazyVStack(spacing: 0) {
-        if list.isEmpty {
-          Text(
-            m.scanning
-              ? "Measuring folders…" : large ? "No matching large files" : "No matching items"
-          ).foregroundStyle(.secondary).padding(32)
-        }
-        ForEach(list) { e in
-          HStack(spacing: 10) {
-            Button {
-              if e.dir { m.scan(e.url) } else { reveal(e) }
-            } label: {
-              HStack {
-                Image(systemName: e.dir ? "folder.fill" : "doc").foregroundColor(
-                  e.dir ? palette[0] : .secondary)
-                VStack(alignment: .leading) {
-                  Text(e.url.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                  if large {
-                    Text(e.url.deletingLastPathComponent().path).font(.caption).foregroundStyle(
-                      .secondary
-                    ).lineLimit(1).truncationMode(.middle)
-                  }
-                }
-                Spacer()
-              }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
-            Text((e.partial ? "≥ " : "") + fmt(e.bytes)).monospacedDigit()
-            Pixels(
-              parts: [e.bytes], total: list.first?.bytes ?? 1,
-              shades: [palette[top.firstIndex(where: { $0.id == e.id }) ?? 5]]
-            ).frame(width: 92, height: 10)
-            Button {
-              reveal(e)
-            } label: {
-              Image(systemName: "magnifyingglass")
-            }.buttonStyle(.plain).foregroundStyle(.secondary).help("Show in Finder")
-          }.padding(.horizontal, 20).frame(height: large ? 50 : 38).overlay(alignment: .bottom) {
-            Divider().opacity(0.45).padding(.horizontal, 20)
-          }
-        }
-      }
-    }
-  }
-  func reveal(_ e: Entry) { NSWorkspace.shared.activateFileViewerSelecting([e.url]) }
-}
-struct ProcessIcon: View {
-  let proc: Proc
-  var body: some View {
-    let name = proc.name.lowercased()
-    let symbol =
-      name.contains("screen")
-      ? "display"
-      : name.contains("audio")
-        ? "waveform"
-        : name.contains("python") || name.contains("node")
-          ? "chevron.left.forwardslash.chevron.right"
-          : proc.estimated ? "gearshape.fill" : "terminal.fill"
-    Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-      .frame(width: 21, height: 21).background(
-        Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 5)
-      ).frame(width: 24)
-  }
-}
-struct AppIcon: View {
-  let path: String
-  let pid: Int32
-  @State private var icon: NSImage?
-  var body: some View {
-    Image(nsImage: icon ?? NSImage(size: NSSize(width: 24, height: 24))).resizable().frame(
-      width: 24, height: 24
-    ).onAppear {
-      if icon == nil {
-        let running = NSRunningApplication(processIdentifier: pid)
-        if running?.bundleURL?.path == path, let image = running?.icon {
-          icon = image
-        } else {
-          icon = NSWorkspace.shared.icon(forFile: path)
-        }
-      }
-    }
-  }
-}
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandler {
   var window: NSWindow!
-  var host: NSHostingController<Dashboard>!
+  var strip: DragStrip!
+  var web: WKWebView!
   var statusItem: NSStatusItem?
   let popover = NSPopover()
   var settings: NSWindow?
@@ -726,24 +196,92 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
       self.refresh()
     }
     pressure.resume()
+    let config = WKWebViewConfiguration()
+    config.userContentController.add(self, name: "mem")  // page -> native: Settings / Quit buttons
+    web = WKWebView(frame: .zero, configuration: config)
+    web.setValue(false, forKey: "drawsBackground")  // no white flash before the page paints in dark mode
     buildMenu()
-    host = NSHostingController(rootView: Dashboard(m: model))
-    window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 780, height: 630),
-      styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false
-    )
-    window.isReleasedWhenClosed = false
-    window.title = "Memwatch"
-    window.delegate = self
-    window.minSize = NSSize(width: 560, height: 400)
-    window.center()
+    buildWindow()
+    let vc = NSViewController()
+    vc.view = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 660))
+    popover.contentViewController = vc
     popover.behavior = .transient
-    popover.delegate = self
     applyMode()
+
   }
-  func popoverDidShow(_ notification: Notification) { refresh() }
+  func buildWindow() {
+    // Native chrome kept (traffic lights, resize, fullscreen); title text hidden; page runs under the titlebar.
+    // The empty unified toolbar makes the top strip taller with the traffic lights centered in it.
+    window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1040, height: 780),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+      backing: .buffered, defer: false)
+    window.title = "Memwatch"
+    window.titleVisibility = .hidden
+    window.titlebarAppearsTransparent = true
+    window.toolbar = NSToolbar()
+    window.toolbarStyle = .unified
+    window.titlebarSeparatorStyle = .none
+    window.minSize = NSSize(width: 420, height: 320)
+    window.isReleasedWhenClosed = false
+    window.delegate = self
+    let root = NSView()
+    window.contentView = root
+    let tb = window.frame.height - window.contentLayoutRect.height
+    strip = DragStrip(
+      frame: NSRect(x: 0, y: root.bounds.height - tb, width: root.bounds.width, height: tb))
+    strip.autoresizingMask = [.width, .minYMargin]  // stays pinned to the top on resize
+    strip.web = web
+    root.addSubview(strip)
+    window.center()
+    window.setFrameAutosaveName("main")
+  }
+
+  // One webview, moved between the window and the menu bar popover.
+  func mount(in view: NSView, below: NSView? = nil) {
+    web.removeFromSuperview()
+    web.frame = view.bounds
+    web.autoresizingMask = [.width, .height]
+    view.addSubview(web, positioned: .below, relativeTo: below)
+  }
+
+  func applyMode() {
+    if menuBarMode {
+      if statusItem == nil {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let img =
+          Bundle.main.image(forResource: "menubar")
+          ?? NSImage(systemSymbolName: "memorychip", accessibilityDescription: nil)
+        img?.size = NSSize(width: 18, height: 18)
+        img?.isTemplate = true
+        img?.accessibilityDescription = "Memwatch"
+        item.button?.image = img
+        item.button?.imagePosition = .imageLeading
+        item.button?.font = .monospacedDigitSystemFont(
+          ofSize: NSFont.systemFontSize, weight: .regular)
+        item.button?.target = self
+        item.button?.action = #selector(statusClicked)
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        statusItem = item
+      }
+      window.orderOut(nil)
+      mount(in: popover.contentViewController!.view)
+      NSApp.setActivationPolicy(.accessory)
+    } else {
+      popover.performClose(nil)
+      if let s = statusItem { NSStatusBar.system.removeStatusItem(s) }
+      statusItem = nil
+      mount(in: window.contentView!, below: strip)
+      NSApp.setActivationPolicy(.regular)
+      window.makeKeyAndOrderFront(nil)
+      NSApp.activate(ignoringOtherApps: true)
+    }
+    updateStatusTitle()
+    startUsageTimer()
+    loadPage()
+  }
+
   func windowDidDeminiaturize(_ notification: Notification) { refresh() }
-  @objc func reload() { if model.disk { model.scan(model.folder, force: true) } else { refresh() } }
   private var nextRestricted: Timer?
   private var needsRefresh = false
   private var memoryVisible: Bool {
@@ -801,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
           self.lastFull = Date()
           model.failed = false
           model.sample = s
+          if visible && !model.disk && self.pageReady { self.present(s) }
         }
       }
     }
@@ -811,61 +350,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
       withTimeInterval: Double(max(1, defaults.integer(forKey: Key.refresh))), repeats: true
     ) { [weak self] _ in self?.refresh() }
     refresh()
-  }
-  func quit(_ g: GroupRow, _ force: Bool) {
-    let targets = g.procs.filter { $0.safe && mw_valid($0.pid, $0.start) }
-    let apps = targets.compactMap { NSRunningApplication(processIdentifier: $0.pid) }.filter {
-      $0.activationPolicy != .prohibited
-    }
-    var ok = !targets.isEmpty
-    if !force && !apps.isEmpty {
-      for app in apps where !app.terminate() { ok = false }
-    } else {
-      for p in targets {
-        guard mw_valid(p.pid, p.start) else { continue }
-        if Darwin.kill(p.pid, force ? SIGKILL : SIGTERM) != 0 { ok = false }
-      }
-    }
-    if !ok { alert("Some processes exited or could not be stopped.") }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.refresh() }
-  }
-  func applyMode() {
-    if menuBarMode {
-      if statusItem == nil {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let img =
-          Bundle.main.image(forResource: "menubar")
-          ?? NSImage(systemSymbolName: "memorychip", accessibilityDescription: nil)
-        img?.size = NSSize(width: 18, height: 18)
-        img?.isTemplate = true
-        img?.accessibilityDescription = "Memwatch"
-        item.button?.image = img
-        item.button?.imagePosition = .imageLeading
-        item.button?.font = .monospacedDigitSystemFont(
-          ofSize: NSFont.systemFontSize, weight: .regular)
-        item.button?.target = self
-        item.button?.action = #selector(statusClicked)
-        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        statusItem = item
-      }
-      window.orderOut(nil)
-      window.contentViewController = nil
-      popover.contentViewController = host
-      popover.contentSize = NSSize(width: 565, height: 550)
-      NSApp.setActivationPolicy(.accessory)
-    } else {
-      popover.performClose(nil)
-      if let s = statusItem { NSStatusBar.system.removeStatusItem(s) }
-      statusItem = nil
-      popover.contentViewController = nil
-      window.contentViewController = host
-      window.setContentSize(NSSize(width: 780, height: 630))
-      NSApp.setActivationPolicy(.regular)
-      window.makeKeyAndOrderFront(nil)
-      NSApp.activate(ignoringOtherApps: true)
-    }
-    updateStatusTitle()
-    startUsageTimer()
   }
   @objc func statusClicked() {
     guard let item = statusItem, let button = item.button else { return }
@@ -893,14 +377,105 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     NSApp.activate(ignoringOtherApps: true)
     popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     popover.contentViewController?.view.window?.makeKey()
+    refresh()
+    web.evaluateJavaScript("window.refreshNow && refreshNow()")  // timers were paused while hidden
   }
+
+  func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+    guard m.frameInfo.isMainFrame else { return }
+    switch (m.body as? [String: Any])?["action"] as? String {
+    case "ready":
+      sent.removeAll()
+      pageReady = true
+      model.tab = "Memory"
+      model.stop()
+      if let s = model.sample { present(s) }
+      refresh()
+    case "disk":
+      guard let b = m.body as? [String: Any], let seq = b["seq"] as? Int else { return }
+      let path = b["path"] as? String ?? ""
+      let url = path.isEmpty ? home : URL(fileURLWithPath: path, isDirectory: true)
+      if !model.disk || model.folder.path != url.path || b["force"] as? Bool == true {
+        model.tab = "Disk"
+        model.scan(url, force: b["force"] as? Bool == true)
+      }
+      presentDisk(seq)
+    case "settings":
+      popover.performClose(nil)
+      openSettings()
+    case "quit": NSApp.terminate(nil)
+    case "kill": kill(m.body as? [String: Any] ?? [:])
+    case "reveal":
+      if let path = (m.body as? [String: Any])?["path"] as? String {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+      }
+    case "menubar":  // the in-page switch; keeps Settings' checkbox in sync
+      let on = (m.body as? [String: Any])?["on"] as? Bool ?? false
+      guard on != menuBarMode else { return }
+      defaults.set(on, forKey: Key.menuBar)
+      menuBarBox?.state = on ? .on : .off
+      usageBox?.isEnabled = on
+      applyMode()
+      if on { DispatchQueue.main.async { self.togglePopover() } }  // show where it went
+    default: break
+    }
+  }
+
+  // Quit / Force quit from the page. Each target is [pid, executable name]; the name is re-checked so a pid
+  // reused since the last sample is left alone. Quit on an app asks it nicely (it can save, and takes its
+  // helpers with it); everything else gets SIGTERM, Force quit gets SIGKILL.
+  func kill(_ b: [String: Any]) {
+    let force = b["force"] as? Bool ?? false
+    let protected: Set<String> = ["loginwindow", "WindowServer", "kernel_task", "launchd"]
+    var done = 0
+    var denied = 0
+    var skipped = 0
+    var targets: [(pid_t, String)] = []
+    for t in b["targets"] as? [[Any]] ?? [] {
+      guard t.count == 3, let n = t[0] as? NSNumber, let name = t[1] as? String else { continue }
+      let pid = pid_t(truncating: n)
+      var buf = [CChar](repeating: 0, count: 4096)
+      let path = proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : ""
+      if pid <= 1 || pid == getpid() || !mw_valid(pid, UInt64(t[2] as? String ?? "") ?? 0)
+        || protected.contains(name)
+        || (path as NSString).lastPathComponent != name
+      {
+        skipped += 1
+        continue
+      }
+      targets.append((pid, name))
+    }
+    let apps = targets.compactMap { NSRunningApplication(processIdentifier: $0.0) }.filter {
+      $0.activationPolicy != .prohibited
+    }
+    if !force && !apps.isEmpty {
+      for a in apps { a.terminate() ? (done += 1) : (denied += 1) }
+    } else {
+      for (pid, _) in targets {
+        if let a = NSRunningApplication(processIdentifier: pid), force {
+          if a.forceTerminate() {
+            done += 1
+            continue
+          }
+        }
+        if Darwin.kill(pid, force ? SIGKILL : SIGTERM) == 0 {
+          done += 1
+        } else if errno == EPERM {
+          denied += 1
+        } else {
+          skipped += 1
+        }
+      }
+    }
+    web.evaluateJavaScript("window.killDone && killDone(\(done),\(denied),\(skipped))")
+  }
+
   func updateStatusTitle() {
     guard let button = statusItem?.button else { return }
     if defaults.bool(forKey: Key.showUsage), let u = lastUsed {
-      button.title =
-        (model.warning == nil ? "" : " !") + String(format: " %.1f GB", u / 1_073_741_824)
+      button.title = String(format: " %.1f GB", u / 1_073_741_824)
     } else {
-      button.title = model.warning == nil ? "" : " !"
+      button.title = ""
     }
   }
 
@@ -978,7 +553,92 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
   @objc func setRefresh(_ p: NSPopUpButton) {
     defaults.set(p.selectedTag(), forKey: Key.refresh)
     startUsageTimer()
+    loadPage()
   }
+
+  var icons = [String: String]()
+  var pageReady = false
+  var sent = Set<String>()
+  func present(_ s: Sample) {
+    var updates = [String: String]()
+    for a in s.apps where a.bundle {
+      model.size(a.id)
+      if icons[a.id] == nil {
+        let icon = NSWorkspace.shared.icon(forFile: a.id)
+        let rep = NSBitmapImageRep(
+          bitmapDataPlanes: nil, pixelsWide: 36, pixelsHigh: 36, bitsPerSample: 8,
+          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+          bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        icon.draw(in: NSRect(x: 0, y: 0, width: 36, height: 36))
+        NSGraphicsContext.restoreGraphicsState()
+        icons[a.id] = rep.representation(using: .png, properties: [:])?.base64EncodedString()
+      }
+      if sent.insert(a.id).inserted { updates[a.id] = icons[a.id] }
+    }
+    guard let bytes = try? JSONEncoder().encode(s) else { return }
+    let starts = Dictionary(
+      s.apps.flatMap { $0.procs }.filter { $0.safe }.map { (String($0.pid), String($0.start)) },
+      uniquingKeysWith: { first, _ in first })
+    web.callAsyncJavaScript(
+      "window.receive(JSON.parse(json),icons,sizes,starts,warning)",
+      arguments: [
+        "json": String(decoding: bytes, as: UTF8.self), "icons": updates, "sizes": model.sizes,
+        "starts": starts, "warning": model.warning ?? "",
+      ], in: nil, in: .page, completionHandler: nil)
+  }
+  func presentDisk(_ seq: Int) {
+    let info = (try? FileManager.default.attributesOfFileSystem(forPath: model.folder.path)) ?? [:]
+    let rows = model.entries.map { e -> [String: Any] in
+      [
+        "path": e.path, "name": e.url.lastPathComponent, "size": e.bytes, "dir": e.dir,
+        "partial": e.partial, "denied": e.partial && e.bytes == 0,
+      ]
+    }
+    let total = (info[.systemSize] as? NSNumber)?.int64Value ?? 0
+    let free = (info[.systemFreeSize] as? NSNumber)?.int64Value ?? 0
+    let files = model.large.map { e -> [String: Any] in
+      ["path": e.path, "name": e.url.lastPathComponent, "size": e.bytes, "dir": false]
+    }
+    let d: [String: Any] = [
+      "large": files, "path": model.folder.path, "home": home.path, "data": "/System/Volumes/Data",
+      "entries": rows, "count": rows.count, "left": model.scanning ? 1 : 0,
+      "at": Date().timeIntervalSince1970, "total": total, "free": free, "used": total - free,
+      "error": model.incomplete && rows.isEmpty ? "No access" : "",
+    ]
+    web.callAsyncJavaScript(
+      "window.receiveDisk(seq,d)", arguments: ["seq": seq, "d": d], in: nil, in: .page,
+      completionHandler: nil)
+  }
+  func loadPage() {
+    pageReady = false
+
+    var q = "r=\(defaults.integer(forKey: Key.refresh))"
+    if menuBarMode {
+      q += "&menubar&tb=44"
+    } else {
+      let tb = Int(window.frame.height - window.contentLayoutRect.height)
+      let tl = Int((window.standardWindowButton(.zoomButton)?.frame.maxX ?? 70) + 14)
+      q += "&tb=\(tb)&tl=\(tl)" + (window.styleMask.contains(.fullScreen) ? "&fs" : "")
+    }
+    guard let url = Bundle.main.url(forResource: "Dashboard", withExtension: "html"),
+      let html = try? String(contentsOf: url, encoding: .utf8)
+    else { return }
+    web.loadHTMLString(html.replacingOccurrences(of: "__PARAMS__", with: q), baseURL: nil)
+  }
+
+  @objc func historyView() { web.evaluateJavaScript("showHistory()") }
+  @objc func largeView() { web.evaluateJavaScript("showLarge()") }
+  @objc func reload() { loadPage() }
+
+  // no traffic lights in fullscreen, so the page drops their inset
+  func windowWillEnterFullScreen(_ n: Notification) { setFullscreen(true) }
+  func windowWillExitFullScreen(_ n: Notification) { setFullscreen(false) }
+  func setFullscreen(_ on: Bool) {
+    web.evaluateJavaScript("document.documentElement.classList.toggle('fs', \(on))")
+  }
+
   func alert(_ msg: String) {
     let a = NSAlert()
     a.messageText = "Memwatch"
@@ -986,6 +646,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     a.runModal()
   }
 
+  // Dock mode quits with its window; menu bar mode lives in the status item.
   func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool {
     !menuBarMode
   }
@@ -1029,7 +690,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         item("Paste", #selector(NSText.paste(_:)), "v"),
         item("Select All", #selector(NSText.selectAll(_:)), "a"),
       ])
-    sub("View", [item("Reload", #selector(reload), "r", target: self)])
+    sub(
+      "View",
+      [
+        item("Memory History", #selector(historyView), "1", target: self),
+        item("Large Files", #selector(largeView), "2", target: self), .separator(),
+        item("Reload", #selector(reload), "r", target: self),
+      ])
     sub(
       "Window",
       [
@@ -1038,8 +705,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
       ])
     NSApp.mainMenu = main
   }
-}
 
+}
 let delegate = AppDelegate()
 if CommandLine.arguments.contains("--benchmark") {
   let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

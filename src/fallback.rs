@@ -9,14 +9,18 @@ use std::{
 
 struct Readings {
     taken: Instant,
-    by_pid: HashMap<i32, (String, u64)>,
+    by_pid: HashMap<i32, (String, u64, Option<u64>)>,
 }
 static CACHE: Mutex<Option<Readings>> = Mutex::new(None);
 
 fn parse_line(line: &str) -> Option<(i32, u64)> {
     let mut fields = line.split_ascii_whitespace();
     let pid = fields.next()?.parse::<i32>().ok()?;
-    let size = fields.next()?.trim_end_matches(['+', '-']);
+    let size = fields.next()?;
+    Some((pid, parse_size(size)?))
+}
+fn parse_size(size: &str) -> Option<u64> {
+    let size = size.trim_end_matches(['+', '-']);
     let shift = match size.as_bytes().last()? {
         b'B' => 0,
         b'K' => 10,
@@ -26,19 +30,25 @@ fn parse_line(line: &str) -> Option<(i32, u64)> {
         _ => return None,
     };
     let n = size[..size.len() - 1].parse::<f64>().ok()?;
-    (pid >= 0 && n.is_finite() && n >= 0.0).then_some((pid, (n * (1u64 << shift) as f64) as u64))
+    (n.is_finite() && n >= 0.0).then_some((n * (1u64 << shift) as f64) as u64)
 }
 impl Readings {
     fn get(&self, pid: i32, name: &str) -> Option<u64> {
         if self.taken.elapsed() > Duration::from_secs(30) {
             return None;
         }
-        let (original, bytes) = self.by_pid.get(&pid)?;
+        let (original, bytes, _) = self.by_pid.get(&pid)?;
         (name == original).then_some(*bytes)
     }
 }
 pub(super) fn lookup(pid: i32, name: &str) -> Option<u64> {
     CACHE.lock().ok()?.as_ref()?.get(pid, name)
+}
+pub(super) fn compressed(pid: i32, name: &str) -> Option<u64> {
+    let cache = CACHE.lock().ok()?;
+    let r = cache.as_ref()?;
+    r.get(pid, name)?;
+    r.by_pid.get(&pid)?.2
 }
 #[no_mangle]
 pub extern "C" fn mw_refresh_restricted() -> bool {
@@ -49,7 +59,7 @@ pub extern "C" fn mw_refresh_restricted() -> bool {
         .collect();
     let Ok(out) = Command::new("/usr/bin/top")
         .env("LC_ALL", "C")
-        .args(["-l", "1", "-stats", "pid,mem"])
+        .args(["-l", "1", "-stats", "pid,mem,cmprs"])
         .output()
     else {
         return false;
@@ -59,8 +69,17 @@ pub extern "C" fn mw_refresh_restricted() -> bool {
     }
     let by_pid: HashMap<_, _> = String::from_utf8_lossy(&out.stdout)
         .lines()
-        .filter_map(parse_line)
-        .filter_map(|(pid, bytes)| Some((pid, (names.get(&pid)?.clone(), bytes))))
+        .filter_map(|line| {
+            let (pid, bytes) = parse_line(line)?;
+            Some((
+                pid,
+                (
+                    names.get(&pid)?.clone(),
+                    bytes,
+                    line.split_ascii_whitespace().nth(2).and_then(parse_size),
+                ),
+            ))
+        })
         .collect();
     if by_pid.is_empty() {
         return false;
@@ -88,7 +107,7 @@ mod tests {
     fn expires_and_rejects_changed_processes() {
         let mut cache = Readings {
             taken: Instant::now(),
-            by_pid: HashMap::from([(4, ("a".into(), 10))]),
+            by_pid: HashMap::from([(4, ("a".into(), 10, None))]),
         };
         assert_eq!(cache.get(4, "a"), Some(10));
         assert_eq!(cache.get(4, "b"), None);

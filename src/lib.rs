@@ -22,6 +22,7 @@ struct Process {
     estimated: bool,
     fallback: bool,
     missing: bool,
+    cmprs: Option<u64>,
     name: String,
     bytes: u64,
 }
@@ -43,6 +44,7 @@ struct Snapshot {
     compressed: u64,
     cached: u64,
     swap: u64,
+    swap_total: u64,
     available: Option<i32>,
     apps: Vec<Group>,
     history: Vec<(i64, u64)>,
@@ -141,6 +143,7 @@ fn processes() -> (Vec<Group>, usize) {
             estimated: u.is_none() && !fallback && !missing,
             fallback,
             missing,
+            cmprs: fallback::compressed(pid, &path),
             name: path.rsplit('/').next().unwrap_or("").into(),
             bytes,
         });
@@ -184,6 +187,7 @@ fn snapshot(full: bool) -> Option<Snapshot> {
         let wired = vm.wire_count as u64 * page;
         let compressed = vm.compressor_page_count as u64 * page;
         let (apps, skipped) = if full { processes() } else { (vec![], 0) };
+        let swap = sys::<xsw_usage>(c"vm.swapusage")?;
         Some(Snapshot {
             total: sys(c"hw.memsize")?,
             used: vm.internal_page_count.saturating_sub(vm.purgeable_count) as u64 * page
@@ -192,7 +196,8 @@ fn snapshot(full: bool) -> Option<Snapshot> {
             wired,
             compressed,
             cached: (vm.external_page_count as u64 + vm.purgeable_count as u64) * page,
-            swap: sys::<xsw_usage>(c"vm.swapusage")?.xsu_used,
+            swap: swap.xsu_used,
+            swap_total: swap.xsu_total,
             available: sys(c"kern.memorystatus_level"),
             apps,
             history: vec![],

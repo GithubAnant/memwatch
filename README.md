@@ -1,6 +1,6 @@
 # Memwatch 2
 
-Native macOS memory and storage monitor. Rust collects process footprints, VM statistics and disk usage. SwiftUI draws the window and menu-bar popover. SQLite is compiled into the app. No server or Python runtime is needed.
+Native macOS memory and storage monitor. Rust collects process footprints, VM statistics and disk usage. AppKit hosts the original dashboard in a local WebKit view. SQLite is compiled into the app. No server or Python runtime is needed.
 
 ## Build
 
@@ -19,13 +19,13 @@ RAM is physical footprint where available. An approximation sign means resident 
 
 ## History and alerts
 
-The History tab shows the last hour. Select an app to see its trend. Samples include timestamps, system memory and app bundle paths with usage. They stay in ~/Library/Application Support/Memwatch/history.sqlite and are pruned after 24 hours when recording new samples. Folder scans stay in memory.
+View → Memory History shows the last hour of app trends. Samples include timestamps, system memory and app bundle paths with usage. They stay in ~/Library/Application Support/Memwatch/history.sqlite and are pruned after 24 hours when recording new samples. Folder scans stay in memory.
 
 A growth warning needs at least 256 MiB of growth over roughly ten minutes and eight rising readings. Growth can be normal. It cannot prove a leak. After 30 seconds of macOS pressure warnings or less than 15% available, Memwatch flags a fast-growing or large app for inspection. The warning appears in the app and menu bar. Dock mode requests attention in the background.
 
 ## Disk
 
-Choose a folder and inspect its largest children or the 100 largest files of at least 10 MiB in its tree. Sizes count allocated blocks, skip symbolic link targets and count hard links once. Protected folders can make totals partial. Click the magnifying glass to reveal an item in Finder. Refresh with ⌘R.
+Choose a folder and inspect its largest children or the 100 largest files of at least 10 MiB in its tree. Sizes count allocated blocks, skip symbolic link targets and count hard links once. Protected folders can make totals partial. Use View → Large Files to list the largest files. Click Show to reveal an item in Finder. Click Rescan to refresh the current folder.
 
 ## Checks
 

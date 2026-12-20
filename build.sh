@@ -9,6 +9,7 @@ cargo build --locked --release
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build/icon.iconset
 swiftc -target "$(uname -m)-apple-macos13.0" -O -import-objc-header bridge.h Memwatch.swift target/release/libmemwatch.a -o "$APP/Contents/MacOS/Memwatch"
 cp Info.plist "$APP/Contents/"
+cp Dashboard.html "$APP/Contents/Resources/"
 
 swift make_icon.swift build/icon.png "$APP/Contents/Resources/menubar.png"
 for s in 16 32 128 256 512; do
