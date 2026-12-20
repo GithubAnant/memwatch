@@ -1,115 +1,37 @@
-# Memwatch
+# Memwatch 2
 
-A small Mac app that tells you which apps are eating your RAM.
+Native macOS memory and storage monitor. Rust collects process footprints, VM statistics and disk usage. SwiftUI draws the window and menu-bar popover. SQLite is compiled into the app. No server or Python runtime is needed.
 
-![Memwatch](screenshots/window-dark.png)
+## Build
 
-## Why
+Use Xcode with its command line tools and a current stable Rust toolchain on macOS 13 or newer.
 
-My Mac kept going into swap and Activity Monitor wasn't much help. It lists every
-helper process on its own line, so Chrome shows up as forty "Google Chrome Helper
-(Renderer)" rows and you have to add them up in your head.
+    ./build.sh
+    open build/native/Memwatch.app
 
-Memwatch groups processes by the app they belong to. So you get one row for Chrome,
-one for Slack, one for whatever Electron app you forgot was open, with the real total.
+The build signs the app locally and leaves any installed copy alone. Quit the old copy before switching versions. Open Settings with ⌘, to change the refresh interval, menu-bar mode or login behavior.
 
-## What it shows
+## Memory
 
-- **RAM used, swap, compressed memory and memory pressure** at the top. The
-  numbers match Activity Monitor.
-- **A breakdown bar**: app memory, wired, compressed, cached files, free.
-- **Every app, sorted by RAM**, with its real icon. Click a row to see the
-  processes inside it.
-- **Compressed** per app: the part macOS has squeezed in RAM or pushed out to swap.
-  macOS doesn't report swap per app, so this is the closest you can get.
-- **On disk**: how much space the app itself takes on your drive. Handy when you're
-  deciding what to uninstall. It's measured in the background the first time and cached,
-  so big apps fill in after a few seconds.
+Click an app to inspect its processes. The × opens a confirmation with Quit and Force Quit. Force Quit can discard unsaved work. Process IDs and start times are checked again before sending a signal. Apps are grouped by bundle path. Separate command-line processes stay separate.
 
-- **Quit or force quit** any app or process. Hover a row and click the ×. Quit asks
-  the app to close normally; Force quit kills it right away. System processes like
-  `loginwindow` are left alone. (This needs the app; the browser version is read-only.)
+RAM is physical footprint where available. An approximation sign means resident size. A dash means the reading is unavailable. While Memory is visible, a background /usr/bin/top sample fills restricted readings every 15 seconds. The fast native path takes priority. Cached values expire after 30 seconds and require a matching process ID and executable path or name. They never enable Quit. New processes can show a dash until the next sample. The colored bar breaks down system memory. The small bars compare each row with the largest group.
 
-Hover any column header for a short explanation of what it measures.
+## History and alerts
+
+The History tab shows the last hour. Select an app to see its trend. Samples include timestamps, system memory and app bundle paths with usage. They stay in ~/Library/Application Support/Memwatch/history.sqlite and are pruned after 24 hours when recording new samples. Folder scans stay in memory.
+
+A growth warning needs at least 256 MiB of growth over roughly ten minutes and eight rising readings. Growth can be normal. It cannot prove a leak. After 30 seconds of macOS pressure warnings or less than 15% available, Memwatch flags a fast-growing or large app for inspection. The warning appears in the app and menu bar. Dock mode requests attention in the background.
 
 ## Disk
 
-Switch to the **Disk** tab to see what's filling up your drive. It starts in your home
-folder and lists everything in it, biggest first. Click a folder to look inside, use the
-path at the top to go back up, or jump to Applications or the whole disk. Hidden folders
-like `.cache` and `.npm` are included, since they're often the culprits.
+Choose a folder and inspect its largest children or the 100 largest files of at least 10 MiB in its tree. Sizes count allocated blocks, skip symbolic link targets and count hard links once. Protected folders can make totals partial. Click the magnifying glass to reveal an item in Finder. Refresh with ⌘R.
 
-Folders are measured in the background, so sizes fill in as they're counted. Big
-folders like `~/Library` can take a minute. Some folders are protected by macOS. Memwatch
-shows those as "no access" instead of guessing. If you want them counted, add Memwatch under
-System Settings › Privacy & Security › Full Disk Access. Results are cached, so going back to a folder or reopening the app is instant. A folder
-is measured again when something is added to or removed from it directly, or when you
-click **Rescan**. Click **Show** on any row to find
-it in Finder. Memwatch never deletes anything, so you stay in charge of what goes.
+## Checks
 
-## Menu bar mode
+    MACOSX_DEPLOYMENT_TARGET=13.0 cargo test --release --locked
+    build/native/Memwatch.app/Contents/MacOS/Memwatch --benchmark
 
-Flip the **Menu bar** switch in the bottom-left corner (or use Settings, <kbd>⌘</kbd> <kbd>,</kbd>) and Memwatch moves out of the Dock and into
-the menu bar. It shows your RAM used next to the icon, and clicking it opens a
-compact version of the window.
-
-<img src="screenshots/menubar.png" width="420" alt="Menu bar popover">
-
-Settings also has "Open at login" and the refresh interval (1, 3, 5 or 10 seconds).
-
-## Install
-
-You need macOS 13 or later, Python 3 and the Xcode command line tools
-(`xcode-select --install` gets you both).
-
-```bash
-git clone https://github.com/GithubAnant/memwatch.git
-cd memwatch
-./build.sh
-```
-
-That builds `Memwatch.app` and copies it to `/Applications`. Open it like any other app.
-
-Don't want the app? The whole thing also runs in a browser:
-
-```bash
-python3 memwatch.py
-```
-
-Then go to http://localhost:8799.
-
-## How it works
-
-There are no dependencies. It's two files:
-
-- `memwatch.py` reads `top`, `ps`, `vm_stat` and `sysctl`, groups processes by their
-  `.app` bundle, and serves the page plus a small JSON API. App icons come from
-  `NSWorkspace` (the same icons Finder uses) and are cached in `~/Library/Caches/memwatch`.
-- `Memwatch.swift` is a thin native window around that page. It starts the Python
-  server on a free port when you open the app and stops it when you quit. If the
-  server crashes, it restarts it. If the app itself is force-quit, the server notices
-  and exits too, so nothing is left running in the background.
-
-Both light and dark mode follow your system setting.
-
-<details>
-<summary>Light mode</summary>
-
-![Light mode](screenshots/window-light.png)
-
-</details>
-
-## Good to know
-
-- "RAM" is the physical footprint, the number Activity Monitor calls "Memory". It
-  includes the compressed part, which is why the percentages can add up to more than 100%.
-- "On disk" is just the `.app` bundle. An app's documents, caches and other data live
-  elsewhere in `~/Library` and aren't counted.
-- The app is signed ad-hoc on your own machine by `build.sh`, so there's no
-  Gatekeeper prompt. If you share the built `.app` with someone else, they'll need to
-  right-click → Open the first time.
-- Logs go to `~/Library/Logs/Memwatch.log` if something goes wrong.
-
-## License
+Add --coverage after --benchmark to measure the initial top pass and five subsequent refreshes with its cache. The benchmark takes five samples using a temporary history database. It includes the Swift decoder and excludes view rendering. The previous browser-only version remains available separately in memwatch.py.
 
 MIT

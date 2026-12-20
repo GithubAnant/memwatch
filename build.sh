@@ -1,13 +1,13 @@
 #!/bin/bash
-# Builds Memwatch.app and installs it to /Applications.
+# Builds Memwatch.app without touching the installed copy.
 set -euo pipefail
 cd "$(dirname "$0")"
-APP=build/Memwatch.app
+APP=build/native/Memwatch.app
 
-/usr/bin/python3 memwatch.py --check >/dev/null
-rm -rf build && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build/icon.iconset
-swiftc -O -o "$APP/Contents/MacOS/Memwatch" Memwatch.swift
-cp memwatch.py "$APP/Contents/Resources/"
+export MACOSX_DEPLOYMENT_TARGET=13.0
+cargo build --locked --release
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build/icon.iconset
+swiftc -target "$(uname -m)-apple-macos13.0" -O -import-objc-header bridge.h Memwatch.swift target/release/libmemwatch.a -o "$APP/Contents/MacOS/Memwatch"
 cp Info.plist "$APP/Contents/"
 
 swift make_icon.swift build/icon.png "$APP/Contents/Resources/menubar.png"
@@ -18,7 +18,10 @@ done
 iconutil -c icns build/icon.iconset -o "$APP/Contents/Resources/Memwatch.icns"
 
 codesign --force --sign - "$APP"
-pkill -x Memwatch || true
-rm -rf /Applications/Memwatch.app
-cp -R "$APP" /Applications/
-echo "installed /Applications/Memwatch.app"
+codesign --verify --strict "$APP"
+if nm -u "$APP/Contents/MacOS/Memwatch" | grep '_sqlite3_' ; then
+  echo "Unexpected system SQLite dependency" >&2
+  exit 1
+fi
+"$APP/Contents/MacOS/Memwatch" --benchmark >/dev/null
+echo "$PWD/$APP"
