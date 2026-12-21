@@ -23,7 +23,11 @@ header{position:sticky;top:0;z-index:2;height:var(--tb);display:flex;justify-con
   padding:0 16px 0 var(--tl);background:var(--bg);-webkit-user-select:none;user-select:none;cursor:default}
 .fs header{padding-left:16px}
 .native{display:none;gap:4px;margin-left:8px}
-.mb .native{display:flex}
+.mb header{display:none}
+.mb .tabsrow{margin-top:0}
+.mb .native{display:flex;margin-left:auto}
+.mb #roots{order:1}
+.mb #quitResult{order:2}
 .native button{font:13px Geist,system-ui,sans-serif;color:var(--fg2);background:none;border:0;border-radius:6px;padding:4px 8px;cursor:pointer}
 .native button:hover{color:var(--fg);background:var(--bg2)}
 .native button:focus-visible{outline:2px solid var(--fg2)}
@@ -138,9 +142,11 @@ tr:hover .rv,.rv:focus-visible{opacity:1}
 }
 </style></head><body>
 <header><h1>Memwatch</h1><div class="right"><span class="meta" id="ts">sampling…</span>
-<nav class="native"><button data-act="settings">Settings</button><button data-act="quit">Quit</button></nav></div></header>
+</div></header>
 <main aria-busy="true">
 <div class="tabsrow"><nav class="seg" role="tablist" aria-label="View" id="tabs"><button role="tab" aria-selected="true" data-v="ram">RAM</button><button role="tab" aria-selected="false" data-v="disk">Disk</button></nav>
+<nav class="native"><button data-act="settings">Settings</button><button data-act="quit">Quit</button></nav>
+<output class="meta" id="quitResult" hidden></output>
 <nav class="seg" id="roots" aria-label="Start from" hidden><button data-r="home">Home</button><button data-r="apps">Applications</button><button data-r="data">Whole disk</button></nav></div>
 <div id="past" hidden><div class="tools"><span class="meta">Memory history · last hour</span><button class="btn" onclick="setView('ram')">Close</button></div><table><thead><tr><th>App</th><th>Trend</th><th class="n">10 min</th><th class="n">Now</th></tr></thead><tbody id="trends"></tbody></table></div>
 <div id="ramv">
@@ -276,9 +282,16 @@ $('km').onclick=e=>{const k=e.target.dataset.k; if(!k) return; if(k!=='cancel') 
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('km').hidden) closeKill()});
 document.addEventListener('mousedown',e=>{if(!$('km').hidden&&!e.target.closest('#km,.kb')) closeKill()});
 addEventListener('scroll',()=>{if(!$('km').hidden) closeKill()},true);
-let tsHold=0;
+let tsHold=0, quitTimer;
 window.killDone=(ok,denied,skipped)=>{
   $('ts').textContent=[ok&&`quit ${ok}`,denied&&`${denied} needs admin`,skipped&&`${skipped} skipped`].filter(Boolean).join(' · ')||'nothing to quit';
+  if(P.has('menubar')){
+    const result=$('quitResult');
+    result.textContent=$('ts').textContent;
+    result.hidden=false;
+    clearTimeout(quitTimer);
+    quitTimer=setTimeout(()=>result.hidden=true,4000);
+  }
   tsHold=Date.now()+4000; setTimeout(()=>window.refreshNow(),700)};
 document.querySelector('thead').onclick=e=>{const k=e.target.dataset.k; if(!k) return; asc=k===sortK?!asc:k==='app'; sortK=k; render()};
 $('q').oninput=()=>{limit=48;render()};
@@ -312,7 +325,7 @@ window.receive=(s,updates,sizes,starts,warning)=>{
  });
  data={apps,sys:{...s,app:s.used-s.wired-s.compressed,swap_used:s.swap,free:Math.max(0,s.total-s.used-s.cached),available_pct:s.available}};
  if(!$('past').hidden){drawHistory();return}
- if(Date.now()>tsHold)$('ts').textContent=warning||'updated '+new Date().toLocaleTimeString();
+ if(!P.has('menubar') && Date.now()>tsHold)$('ts').textContent=warning||'updated '+new Date().toLocaleTimeString();
  render();
 };
 window.refreshNow=()=>{if(view==='ram')native.postMessage({action:'ready'})};
