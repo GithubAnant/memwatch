@@ -171,14 +171,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         let culprit = (fastest?.growth ?? 0) > 64 * 1024 * 1024 ? fastest : apps.first
         let detail = culprit.map { " · " + $0.name + " uses " + fmt($0.bytes) } ?? ""
         model.warning = "Sustained memory pressure" + detail
-        statusItem?.button?.contentTintColor = .systemOrange
         statusItem?.button?.toolTip = model.warning
       }
     } else {
       pressureSince = nil
       if model.warning != nil {
         model.warning = nil
-        statusItem?.button?.contentTintColor = nil
         statusItem?.button?.toolTip = nil
       }
     }
@@ -255,6 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         img?.isTemplate = true
         img?.accessibilityDescription = "Memwatch"
         item.button?.image = img
+        item.button?.toolTip = model.warning
         item.button?.imagePosition = .imageLeading
         item.button?.font = .monospacedDigitSystemFont(
           ofSize: NSFont.systemFontSize, weight: .regular)
