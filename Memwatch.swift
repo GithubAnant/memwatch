@@ -152,8 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
   var statusItem: NSStatusItem?
   let popover = NSPopover()
   var settings: NSWindow?
-  var usageBox: NSButton!
-  var menuBarBox: NSButton?
+
   var lastUsed: Double?
   var usageTimer: Timer?
   var busy = false
@@ -243,31 +242,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
   }
 
   func applyMode() {
+    if statusItem == nil {
+      let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+      let img =
+        Bundle.main.image(forResource: "menubar")
+        ?? NSImage(systemSymbolName: "memorychip", accessibilityDescription: nil)
+      img?.size = NSSize(width: 18, height: 18)
+      img?.isTemplate = true
+      img?.accessibilityDescription = "Memwatch"
+      item.button?.image = img
+      item.button?.toolTip = model.warning
+      item.button?.imagePosition = .imageLeading
+      item.button?.font = .monospacedDigitSystemFont(
+        ofSize: NSFont.systemFontSize, weight: .regular)
+      item.button?.target = self
+      item.button?.action = #selector(statusClicked)
+      item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+      statusItem = item
+    }
     if menuBarMode {
-      if statusItem == nil {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let img =
-          Bundle.main.image(forResource: "menubar")
-          ?? NSImage(systemSymbolName: "memorychip", accessibilityDescription: nil)
-        img?.size = NSSize(width: 18, height: 18)
-        img?.isTemplate = true
-        img?.accessibilityDescription = "Memwatch"
-        item.button?.image = img
-        item.button?.toolTip = model.warning
-        item.button?.imagePosition = .imageLeading
-        item.button?.font = .monospacedDigitSystemFont(
-          ofSize: NSFont.systemFontSize, weight: .regular)
-        item.button?.target = self
-        item.button?.action = #selector(statusClicked)
-        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        statusItem = item
-      }
       window.orderOut(nil)
       mount(in: popover.contentViewController!.view)
     } else {
       popover.performClose(nil)
-      if let s = statusItem { NSStatusBar.system.removeStatusItem(s) }
-      statusItem = nil
       mount(in: window.contentView!, below: strip)
       window.makeKeyAndOrderFront(nil)
       NSApp.activate(ignoringOtherApps: true)
@@ -347,27 +344,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
     ) { [weak self] _ in self?.refresh() }
     refresh()
   }
+  func statusMenu() -> NSMenu {
+    let m = NSMenu()
+    m.addItem(withTitle: "Open Memwatch", action: #selector(openDashboard), keyEquivalent: "")
+      .target = self
+    let mode = m.addItem(
+      withTitle: "Menu Bar Mode", action: #selector(toggleMenuBarMode), keyEquivalent: "")
+    mode.target = self
+    mode.state = menuBarMode ? .on : .off
+    m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+      .target = self
+    m.addItem(.separator())
+    m.addItem(
+      withTitle: "Quit Memwatch", action: #selector(NSApplication.terminate(_:)),
+      keyEquivalent: "q")
+    return m
+  }
+
   @objc func statusClicked() {
     guard let item = statusItem, let button = item.button else { return }
     if NSApp.currentEvent?.type == .rightMouseUp {
-      let m = NSMenu()
-      m.addItem(withTitle: "Open Memwatch", action: #selector(togglePopover), keyEquivalent: "")
-        .target = self
-      m.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
-        .target = self
-      m.addItem(.separator())
-      m.addItem(
-        withTitle: "Quit Memwatch", action: #selector(NSApplication.terminate(_:)),
-        keyEquivalent: "q")
-      item.menu = m
+      item.menu = statusMenu()
       button.performClick(nil)  // shows the menu; cleared after so left click keeps opening the popover
       item.menu = nil
     } else {
-      togglePopover()
+      openDashboard()
     }
   }
 
-  @objc func togglePopover() {
+  @objc func openDashboard() {
+    if menuBarMode {
+      togglePopover()
+    } else {
+      NSApp.activate(ignoringOtherApps: true)
+      window.makeKeyAndOrderFront(nil)
+    }
+  }
+
+  func togglePopover() {
     guard let button = statusItem?.button else { return }
     if popover.isShown { return popover.performClose(nil) }
     NSApp.activate(ignoringOtherApps: true)
@@ -405,14 +419,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
       if let path = (m.body as? [String: Any])?["path"] as? String {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
       }
-    case "menubar":  // the in-page switch; keeps Settings' checkbox in sync
-      let on = (m.body as? [String: Any])?["on"] as? Bool ?? false
-      guard on != menuBarMode else { return }
-      defaults.set(on, forKey: Key.menuBar)
-      menuBarBox?.state = on ? .on : .off
-      usageBox?.isEnabled = on
-      applyMode()
-      if on { DispatchQueue.main.async { self.togglePopover() } }  // show where it went
     default: break
     }
   }
@@ -483,12 +489,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
         contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
       w.title = "Memwatch Settings"
       w.isReleasedWhenClosed = false
-      let menuBar = NSButton(
-        checkboxWithTitle: "Show dashboard in the menu bar", target: self,
-        action: #selector(setMenuBar(_:)))
-      menuBar.state = menuBarMode ? .on : .off
-      menuBarBox = menuBar
-      usageBox = NSButton(
+      let usageBox = NSButton(
         checkboxWithTitle: "Show memory used next to the menu bar icon", target: self,
         action: #selector(setUsage(_:)))
       usageBox.state = defaults.bool(forKey: Key.showUsage) ? .on : .off
@@ -504,7 +505,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
       refresh.target = self
       refresh.action = #selector(setRefresh(_:))
       let row = NSStackView(views: [NSTextField(labelWithString: "Refresh every"), refresh])
-      let stack = NSStackView(views: [menuBar, usageBox, login, row])
+      let stack = NSStackView(views: [usageBox, login, row])
       stack.orientation = .vertical
       stack.alignment = .leading
       stack.spacing = 12
@@ -514,17 +515,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
       w.center()
       settings = w
     }
-    usageBox.isEnabled = menuBarMode
     NSApp.activate(ignoringOtherApps: true)
     settings?.makeKeyAndOrderFront(nil)
   }
 
-  @objc func setMenuBar(_ b: NSButton) {
-    defaults.set(b.state == .on, forKey: Key.menuBar)
-    usageBox.isEnabled = menuBarMode
+  @objc func toggleMenuBarMode() {
+    defaults.set(!menuBarMode, forKey: Key.menuBar)
     applyMode()
-    NSApp.activate(ignoringOtherApps: true)
-    settings?.makeKeyAndOrderFront(nil)  // keep Settings in front across the mode switch
+    if menuBarMode {
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.menuBarMode, !self.popover.isShown else { return }
+        self.togglePopover()
+      }
+    }
   }
 
   @objc func setUsage(_ b: NSButton) {
@@ -664,7 +667,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKSc
   }
 
   func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
-    if menuBarMode { togglePopover() } else { window.makeKeyAndOrderFront(nil) }
+    openDashboard()
     return false
   }
 

@@ -54,17 +54,7 @@ h1{font-size:14px;font-weight:600}
 .legend{display:flex;flex-wrap:wrap;gap:4px 20px;margin:10px 0 40px;font-size:13px;color:var(--fg2);font-variant-numeric:tabular-nums}
 .legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}
 .tools{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
-/* menu bar switch: only shown inside the app (needs the native bridge) */
-.switch{position:fixed;left:16px;bottom:16px;z-index:3;padding:6px 12px 6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:999px;display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--fg2);cursor:pointer;white-space:nowrap;-webkit-user-select:none;user-select:none}
-.switch[hidden]{display:none}
-.switch:hover{color:var(--fg)}
-.switch input{position:absolute;opacity:0;width:1px;height:1px}
-.track{position:relative;width:30px;height:18px;border-radius:9px;background:var(--strong);transition:background .15s}
-.track::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform .15s}
-.switch input:checked+.track{background:#3987e5}
-.switch input:checked+.track::after{transform:translateX(12px)}
-.switch input:focus-visible+.track{outline:2px solid var(--fg2);outline-offset:2px}
-@media (prefers-reduced-motion:reduce){.track,.track::after{transition:none}}
+
 input{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 10px;width:240px;max-width:100%}
 input:focus{outline:2px solid var(--fg2);outline-offset:1px}
 .wrap{overflow-x:auto}
@@ -178,7 +168,6 @@ tr:hover .rv,.rv:focus-visible{opacity:1}
 </main>
 <div id="km" role="dialog" aria-labelledby="kmt" hidden><strong id="kmt"></strong><p id="kmp"></p>
 <div class="row"><button data-k="cancel">Cancel</button><button data-k="force">Force quit</button><button class="danger" data-k="quit">Quit</button></div></div>
-<label class="switch" id="mbswitch" hidden><input type="checkbox" role="switch"><span class="track"></span>Menu bar</label>
 <script>
 const $=id=>document.getElementById(id), open=new Set();
 let data=null, sortK='mem', asc=false;
@@ -192,11 +181,6 @@ if(P.has('menubar')) R.classList.add('mb');
 const every=Math.max(1,+P.get('r')||3), native=window.webkit?.messageHandlers?.mem;
 $('hint').textContent=`refresh ${every}s · click a row for processes`;
 document.querySelector('.native').onclick=e=>{const a=e.target.dataset.act; if(a) native?.postMessage({action:a})};
-if(native){
-  const sw=$('mbswitch'), box=sw.querySelector('input');
-  sw.hidden=false; box.checked=P.has('menubar');
-  box.onchange=()=>native.postMessage({action:'menubar',on:box.checked});
-}
 const CHEV='<svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const icon=a=>{
   if(!a.id.endsWith('.app') && /^(node|nodejs|npm|npx|pnpm|yarn)$/i.test(a.name))return '<img class="ico" src="data:image/svg+xml;base64,__NODE__" alt="">';

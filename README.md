@@ -9,7 +9,7 @@ Use Xcode with its command line tools and a current stable Rust toolchain on mac
     ./build.sh
     open build/native/Memwatch.app
 
-The build signs the app locally and leaves any installed copy alone. Quit the old copy before switching versions. Open Settings with ⌘, to change the refresh interval, menu-bar mode or login behavior.
+The build signs the app locally and leaves any installed copy alone. Quit the old copy before switching versions. Open Settings with ⌘, to change the refresh interval or login behavior. Right-click the Memwatch icon and toggle Menu Bar Mode to switch between the compact popover and the full window.
 
 ## Memory
 
@@ -21,7 +21,7 @@ RAM is physical footprint where available. An approximation sign means resident 
 
 View → Memory History shows the last hour of app trends. Samples include timestamps, system memory and app bundle paths with usage. They stay in ~/Library/Application Support/Memwatch/history.sqlite and are pruned after 24 hours when recording new samples. Folder scans stay in memory.
 
-A growth warning needs at least 256 MiB of growth over roughly ten minutes and eight rising readings. Growth can be normal. It cannot prove a leak. After 30 seconds of macOS pressure warnings or less than 15% available, Memwatch flags a fast-growing or large app for inspection. The warning appears in the app and menu bar. Dock mode requests attention in the background.
+A growth warning needs at least 256 MiB of growth over roughly ten minutes and eight rising readings. Growth can be normal. It cannot prove a leak. After 30 seconds of macOS pressure warnings or less than 15% available, Memwatch flags a fast-growing or large app for inspection. Hover over the menu bar icon to read the warning.
 
 ## Disk
 
